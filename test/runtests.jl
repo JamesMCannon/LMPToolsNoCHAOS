@@ -88,38 +88,8 @@ end
     bfield2 = only(LMPTools.igrf(tx, rx, 2020, 0.0))
     @test all(isapprox(getfield(bfield2,f), getfield(bfield,f)) for f in fieldnames(BField))
 
-    # chaos does not match igrf, but they should be reasonably close
-    bfield3 = chaos(az, tx.latitude, tx.longitude, 2020)
-    @test all(isapprox(getfield(bfield3,f), getfield(bfield,f); rtol=0.1) for f in fieldnames(BField))
-
     ranges, lats, lons = bfieldlatlons(tx, rx)
-    chaos_bfields = chaos(tx, rx, 2020, ranges)
     igrf_bfields = LMPTools.igrf(tx, rx, 2020, ranges)
-
-    @test chaos_bfields == chaos(az, lats, lons, 2020)
-    for i in 1:length(ranges)
-        @test chaos_bfields[i] == chaos(az, lats[i], lons[i], 2020)
-        @test all(isapprox(getfield(chaos_bfields[i],f), getfield(igrf_bfields[i],f); rtol=1) for f in fieldnames(BField))
-    end
-
-    # Try loading a different CHAOS mat file
-    load_CHAOS_matfile(joinpath(LMPTools.project_path("data"), "CHAOS-7.8.mat"))
-    bfield4 = chaos(az, tx.latitude, tx.longitude, 2020)
-    @test all(isapprox(getfield(bfield4,f), getfield(bfield,f); rtol=0.1) for f in fieldnames(BField))
-
-    load_CHAOS_matfile(joinpath(LMPTools.project_path("data"), "CHAOS-7.11.mat"))
-    bfield6 = chaos(az, tx.latitude, tx.longitude, 2020)
-    @test all(isapprox(getfield(bfield4,f), getfield(bfield6,f); rtol=0.1) for f in fieldnames(BField))
-
-    load_CHAOS_matfile(joinpath(LMPTools.project_path("data"), "CHAOS-8.3.mat"))
-    bfield7 = chaos(az, tx.latitude, tx.longitude, 2020)
-    @test all(isapprox(getfield(bfield4,f), getfield(bfield7,f); rtol=0.1) for f in fieldnames(BField))
-
-    load_CHAOS_matfile(v"7.8")
-    bfield5 = chaos(az, tx.latitude, tx.longitude, 2020)
-    @test all(isapprox(getfield(bfield4,f), getfield(bfield5,f); rtol=0.1) for f in fieldnames(BField))
-
-    @test LMPTools.newestchaos() == "CHAOS-8.3.mat"
 
     # Zenith angle
 

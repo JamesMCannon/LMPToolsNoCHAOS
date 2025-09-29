@@ -6,7 +6,6 @@ Convenience and utility functions for LongwaveModePropagator.jl.
 module LMPTools
 
 using LinearAlgebra
-using PyCall, Conda
 using Rotations, StaticArrays
 using HDF5, Dates
 using GeographicLib, SatelliteToolboxGeomagneticField
@@ -24,113 +23,12 @@ const TRANSMITTER = Dict(
     :NPM => Transmitter("NPM", 21.420, -158.151, 21.4e3)
 )
 
-const CHAOS = PyNULL()
-const CHAOS_MODEL = PyNULL()
-
 export TRANSMITTER
 export range
 export get_ground, get_groundcode, get_epsilon, get_sigma, groundsegments
-export igrf, chaos, load_CHAOS_matfile
+export igrf
 export zenithangle, isday, ferguson, flatlinearterminator, smoothterminator, fourierperturbation
 
-function __init__()
-    cp = try
-        pyimport("chaosmagpy")
-    catch
-        # Install chaosmagpy
-        Conda.add(["python", "numpy", "scipy", "pandas", "cython", "pyshp", "h5py"],
-            Conda.ROOTENV)
-
-        Conda.pip_interop(true, Conda.ROOTENV)
-        Conda.pip("install", "hdf5storage")
-        Conda.pip("install", "chaosmagpy")
-
-        pyimport("chaosmagpy")
-    end
-
-    chaosfile = newestchaos()
-    @info "Loading $chaosfile"
-
-    model = cp.load_CHAOS_matfile(joinpath(project_path("data"), chaosfile))
-    copy!(CHAOS, cp)
-    copy!(CHAOS_MODEL, model)
-end
-
-function newestchaos()
-    datafiles = readdir(project_path("data"); sort=true)
-    pattern = r"CHAOS-([0-9]+\.?[0-9]*)\.mat"
-
-    newestidx = 1
-    newestversion = v"0.0"
-    for (i, f) in enumerate(datafiles)
-        m = match(pattern, f)
-        isnothing(m) && continue
-        versionnumber = parse(VersionNumber, m[1])
-
-        if versionnumber > newestversion
-            newestversion = versionnumber
-            newestidx = i
-        end
-    end
-    return datafiles[newestidx]
-end
-
-"""
-    load_CHAOS_matfile(file)
-
-Load a CHAOS model coefficient MATLAB `.mat` file for use by [`chaos`](@ref).
-
-These files can be found at https://www.spacecenter.dk/files/magnetic-models/CHAOS-7/ or
-https://www.spacecenter.dk/files/magnetic-models/CHAOS-8/.
-
-By default, LMPTools loads $(newestchaos()).
-
-The model coefficients are loaded by the Python package
-[chaosmagpy](https://pypi.org/project/chaosmagpy/), which is under MIT license with
-Copyright (c) 2022 Clemens Kloss.
-"""
-function load_CHAOS_matfile(file)
-    cp = pyimport("chaosmagpy")
-    @info "Loading $file"
-    model = cp.load_CHAOS_matfile(file)
-    copy!(CHAOS, cp)
-    copy!(CHAOS_MODEL, model)
-
-    return nothing
-end
-
-"""
-    load_CHAOS_matfile(version::VersionNumber)
-
-Load CHAOS model `version`.
-
-Only versions `v7.8` through `v7.11` and `v8.3` are provided with this package.
-Users can download other versions from https://www.spacecenter.dk/files/magnetic-models/CHAOS-7/
-or https://www.spacecenter.dk/files/magnetic-models/CHAOS-8/ onto their
-local machine and specify the file path to this function instead.
-
-# Example
-```julia
-load_CHAOS_matfile(v"8.3")
-```
-"""
-function load_CHAOS_matfile(version::VersionNumber)
-    if version == v"7.8"
-        load_CHAOS_matfile(joinpath(project_path("data"), "CHAOS-7.8.mat"))
-    elseif version == v"7.9"
-        load_CHAOS_matfile(joinpath(project_path("data"), "CHAOS-7.9.mat"))
-    elseif version == v"7.10"
-        load_CHAOS_matfile(joinpath(project_path("data"), "CHAOS-7.10.mat"))
-    elseif version == v"7.11"
-        load_CHAOS_matfile(joinpath(project_path("data"), "CHAOS-7.11.mat"))
-    elseif version == v"8.3"
-        load_CHAOS_matfile(joinpath(project_path("data"), "CHAOS-8.3.mat"))
-    else
-        @warn "CHAOS $version not found."
-    end
-
-    return nothing
-end
 
 ###
 # Extend library functions
@@ -291,108 +189,6 @@ function igrf(tx::Transmitter, rx::Receiver, year, dists; alt=60e3)
     end
     return bfields
 end
-
-"""
-    chaos(geoaz, lat::Real, lon:Real, year; alt=60e3)
-
-Return a `BField` from CHAOS using internal and external sources for position
-(`lat`, `lon`)°  at fractional `year`.
-
-`geoaz`° is the geodetic azimuth of the path from transmitter to receiver.
-By default, the magnetic field at an altitude of 60,000 meters is returned,
-but this can be overridden with the `alt` keyword argument.
-
-See also: [`load_CHAOS_matfile`](@ref)
-
-# References
-
-[Finlay2019]: Finlay, C.C., Kloss, C., Olsen, N., Hammer, M. and Toeffner-Clausen, L.,
-    (2019) DTU Candidate models for IGRF-13. Technical Note submitted to IGRF-13 task force,
-    1st October 2019
-[Finlay2020]: Finlay, C.C., Kloss, C., Olsen, N., Hammer, M. Toeffner-Clausen, L.,
-    Grayver, A and Kuvshinov, A. (2020), The CHAOS-7 geomagnetic field model and observed
-    changes in the South Atlantic Anomaly, Earth Planets and Space 72,
-    doi:10.1186/s40623-020-01252-9
-"""
-function chaos(geoaz, lat::Number, lon::Number, year; alt=60e3)
-    Re = 6371.2
-    r = Re + alt/1000
-    t = CHAOS.data_utils.dyear_to_mjd(year)  # MJD2000
-
-    theta = 90 - lat  # geocentric co-lat (deg)
-    phi = lon  # geocentric lon (deg)
-
-    Br, Bt, Bp = CHAOS_MODEL.synth_values_tdep(t, r, theta, phi)  # time, radius, theta, phi
-    u, s, e = only(Br), only(Bt), only(Bp)
-
-    # Rotate the "use" frame to the propagation path xyz frame
-    # negate az to correct rotation direction for downward pointing v
-    R = RotXZ(π, -deg2rad(geoaz))
-    Rd = R*SVector(-s,e,-u)
-
-    mag = hypot(u, s, e)
-    return BField(mag*1e-9, Rd[1]/mag, Rd[2]/mag, Rd[3]/mag)
-end
-
-"""
-    chaos(tx::Transmitter, rx::Receiver, year, dists; alt=60e3)
-
-Return a `Vector{BField}` at each distance in `dists` in meters along the path from `tx`
-to `rx` in fractional `year`.
-
-If applying `chaos` to a single distance, it is recommended to use the `geoaz`, `lat`, `lon`
-form of [`chaos`](@ref).
-"""
-function chaos(tx::Transmitter, rx::Receiver, year, dists; alt=60e3)
-    line = GeodesicLine(tx, rx)
-    geoaz = inverse(tx.longitude, tx.latitude, rx.longitude, rx.latitude).azi
-
-    lats = Vector{Float64}(undef, length(dists))
-    lons = similar(lats)
-    for (i, d) in enumerate(dists)
-        lo, la, _ = forward(line, d)
-        lats[i] = la
-        lons[i] = lo
-    end
-
-    bfields = chaos(geoaz, lats, lons, year; alt)
-
-    return bfields
-end
-
-"""
-    chaos(geoaz, lats, lons, year; alt=60e3)
-
-Return a `Vector{BField}` at each latitude-longitude pair formed from each element of `lats`
-and `lons` in fractional `year`.
-"""
-function chaos(geoaz, lats, lons, year; alt=60e3)
-    length(lats) == length(lons) || throw(ArgumentError("length(lats) must equal length(lons)"))
-
-    Re = 6371.2
-    r = Re + alt/1000
-    t = CHAOS.data_utils.dyear_to_mjd(year)  # MJD2000
-
-    theta = 90 .- lats  # geocentric co-lat (deg)
-    phi = lons  # geocentric lon (deg)
-
-    u, s, e = CHAOS_MODEL.synth_values_tdep(t, r, theta, phi)
-
-    # Rotate the "use" frame to the propagation path xyz frame
-    # negate az to correct rotation direction for downward pointing v
-    R = RotXZ(π, -deg2rad(geoaz))
-
-    bfields = Vector{BField}(undef, length(lats))
-    for i in eachindex(bfields)
-        Rd = R*SVector(-s[i],e[i],-u[i])
-
-        mag = hypot(u[i], s[i], e[i])
-        bfields[i] = BField(mag*1e-9, Rd[1]/mag, Rd[2]/mag, Rd[3]/mag)
-    end
-
-    return bfields
-end
-
 
 ###
 # Sun position
