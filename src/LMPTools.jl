@@ -339,7 +339,7 @@ function ferguson(lat, sza, month_num::Integer)
     month_scalar = cospi(2*(month_num-0.5)/12)
 
     hprime = 74.37 - 8.097*cos_sza + 5.779*cos_lat - 1.213*month_scalar
-    beta = 0.3849 - 0.1658*cos_sza - 0.08584*cos_lat + 0.1296*month_scalar
+    beta = (0.3849 - 0.1658*cos_sza - 0.08584*cos_lat + 0.1296*month_scalar) + 0.15
 
     return hprime, beta
 end
